@@ -166,15 +166,15 @@ const customerName = editData.customerDetails?.fullName ?? '';
             const result = await CustomerService.saveCustomer(cleanFormData, true, customerId);
             if (result.success) {
                 if (prevInsurance !== editData.isInsuranceActive)
-    await PersistenceAdapter.insertLog(authService.getCurrentUser() ?? 'unknown',
+    await PersistenceAdapter.insertLog(authService.getActor() ?? 'unknown',
         editData.isInsuranceActive ? 'הפעלת ביטוח לאומי' : 'כיבוי ביטוח לאומי',
         'customer', customerId, customerName);
 if (prevIncomeTax !== editData.isIncomeTaxActive)
-    await PersistenceAdapter.insertLog(authService.getCurrentUser() ?? 'unknown',
+    await PersistenceAdapter.insertLog(authService.getActor() ?? 'unknown',
         editData.isIncomeTaxActive ? 'הפעלת מס הכנסה' : 'כיבוי מס הכנסה',
         'customer', customerId, customerName);
 if (prevVat !== editData.isVatActive)
-    await PersistenceAdapter.insertLog(authService.getCurrentUser() ?? 'unknown',
+    await PersistenceAdapter.insertLog(authService.getActor() ?? 'unknown',
         editData.isVatActive ? 'הפעלת מע"מ' : 'כיבוי מע"מ',
         'customer', customerId, customerName);
                 setIsEditing(false);
@@ -341,7 +341,7 @@ if (!wasLtd && isNowLtd && editData) {
             }
 
             await PersistenceAdapter.insertLog(
-    authService.getCurrentUser() ?? 'unknown',
+    authService.getActor() ?? 'unknown',
     completed ? 'ביצוע משימה' : 'ביטול ביצוע משימה',
     'task', taskId,
     `${targetSub?.title ?? ""} — ${customer?.customerDetails?.fullName ?? ''}`
@@ -400,7 +400,7 @@ if (!wasLtd && isNowLtd && editData) {
             if (!customerId) return { success: false, error: 'No customer loaded' };
             const r = await CustomerService.deactivateCustomer(customerId);
             if (r.success) await PersistenceAdapter.insertLog(
-    authService.getCurrentUser() ?? 'unknown',
+    authService.getActor() ?? 'unknown',
     'השבתת לקוח', 'customer', customerId,
     customer?.customerDetails?.fullName ?? ''
 );
@@ -435,7 +435,7 @@ if (!wasLtd && isNowLtd && editData) {
             if (!customerId) return { success: false, error: 'No customer loaded' };
             const result = await CustomerService.deleteCustomer(customerId);
 if (result.success) await PersistenceAdapter.insertLog(
-    authService.getCurrentUser() ?? 'unknown',
+    authService.getActor() ?? 'unknown',
     'מחיקת לקוח', 'customer', customerId,
     customer?.customerDetails?.fullName ?? ''
 );

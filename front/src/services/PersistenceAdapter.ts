@@ -939,7 +939,7 @@ export const PersistenceAdapter = {
       .update({
         is_completed: completed,
         updated_at: new Date().toISOString(),
-        updated_by: authService.getCurrentUser() // שיוך הפעולה ליוזר המחובר (מוישי/יוחנן/שמוליק)
+        updated_by: authService.getActor() // שיוך הפעולה ליוזר המחובר (מוישי/יוחנן/שמוליק)
       })
       .eq('parent_task_id', parentTaskId);
 
@@ -1042,7 +1042,7 @@ export const PersistenceAdapter = {
       .update({
         is_completed: completed,
         updated_at: new Date().toISOString(),
-        updated_by: authService.getCurrentUser()
+        updated_by: authService.getActor()
       })
       .eq('id', subtaskId);
 
@@ -1119,7 +1119,7 @@ export const PersistenceAdapter = {
         title: updates.title.trim(),
         comment: updates.comment.trim(),
         updated_at: new Date().toISOString(),
-        updated_by: authService.getCurrentUser()
+        updated_by: authService.getActor()
       })
       .eq('id', subtaskId);
     return { data: null, error };

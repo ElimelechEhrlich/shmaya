@@ -346,7 +346,24 @@ async function authorizeCaller(req: Request): Promise<Caller | null> {
   const { data, error } = await db.auth.getUser(token);
   if (error || !data?.user) return null;
   const name = (data.user.app_metadata as Record<string, unknown> | undefined)?.shmaya_user;
-  return typeof name === "string" && SHMAYA_USERS.includes(name) ? { kind: "staff", user: name } : null;
+  if (typeof name !== "string" || !SHMAYA_USERS.includes(name)) return null;
+  // כמו public.is_staff() (0033): גם הסשן במכשיר הזה חייב להיות מאומת בקוד מהמייל
+  const sessionId = jwtSessionId(token);
+  if (!sessionId) return null;
+  const { data: trusted } = await db.from("staff_sessions").select("session_id")
+    .eq("session_id", sessionId).eq("user_id", data.user.id).maybeSingle();
+  return trusted ? { kind: "staff", user: name } : null;
+}
+
+/** session_id מתוך ה-JWT. נקרא רק אחרי ש-getUser אימת את הטוקן. */
+function jwtSessionId(token: string): string | null {
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(part + "=".repeat((4 - part.length % 4) % 4)));
+    return typeof claims.session_id === "string" && /^[0-9a-f-]{36}$/i.test(claims.session_id) ? claims.session_id : null;
+  } catch {
+    return null;
+  }
 }
 
 async function handleAction(req: Request): Promise<Response> {

@@ -1,7 +1,7 @@
 // src/comps/Header.tsx
 import React, { useState } from 'react';
 import { useLocation, useNavigate } from "react-router";
-import { authService } from '../services/authService';
+import { authService, ALLOWED_USERS } from '../services/authService';
 
 interface HeaderProps { onMenuClick?: () => void; }
 export default function Header({ onMenuClick }: HeaderProps):React.ReactElement {
@@ -12,8 +12,16 @@ export default function Header({ onMenuClick }: HeaderProps):React.ReactElement 
   // ניהול הסטייט של החלונית הנפתחת
   const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
   
-  // משיכת השם מה-localStorage (ברירת מחדל: "אורח")
-  const userName: string = localStorage.getItem('user_name') || 'אורח';
+  // מי שמחובר באמת (ברירת מחדל: "אורח"), ואצל מנהל — העובד ש"מוצגים כ…" אם נבחר
+  const userName: string = authService.getActor() || 'אורח';
+  const viewAs: string | null = authService.getViewAs();
+  const viewAsOptions: string[] = authService.canViewAs() ? ALLOWED_USERS.filter(u => u !== userName) : [];
+
+  // החלפת תצוגה: טעינה מחדש כדי שכל המסכים יחושבו מחדש לפי העובד שנבחר
+  const switchView = (name: string | null) => {
+    authService.setViewAs(name);
+    window.location.assign('/admin/dashboard');
+  };
   
   // הגדרת טיפוס חזרה מפורש של מחרוזת (string) לפונקציית הכותרת
   const getTitle = (): string => {
@@ -54,8 +62,8 @@ export default function Header({ onMenuClick }: HeaderProps):React.ReactElement 
         >
           <div>
             <p className="text-sm font-bold text-slate-800 leading-none">{userName}</p>
-            <p className="text-xs text-slate-500 mt-1 flex items-center gap-1 justify-end">
-              מחובר כעת <span className="text-[9px] text-slate-400">{isDropdownOpen ? '▲' : '▼'}</span>
+            <p className={`text-xs mt-1 flex items-center gap-1 justify-end ${viewAs ? 'text-amber-600 font-bold' : 'text-slate-500'}`}>
+              {viewAs ? `מציג כ־${viewAs}` : 'מחובר כעת'} <span className="text-[9px] text-slate-400">{isDropdownOpen ? '▲' : '▼'}</span>
             </p>
           </div>
           {/* "עיגול" תמונת פרופיל עם האות הראשונה */}
@@ -78,6 +86,30 @@ export default function Header({ onMenuClick }: HeaderProps):React.ReactElement 
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wide border-b border-slate-100 pb-2 mb-1.5 px-2">
                 אפשרויות חשבון
               </div>
+              {viewAsOptions.length > 0 && (
+                <div className="border-b border-slate-100 pb-1.5 mb-1.5">
+                  <div className="text-[10px] font-bold text-slate-400 px-2 pb-1">הצג כמו שהעובד רואה</div>
+                  {viewAsOptions.map(name => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => switchView(name)}
+                      className={`w-full text-right text-xs font-bold p-2 rounded-lg transition cursor-pointer flex items-center gap-2 ${viewAs === name ? 'bg-amber-50 text-amber-700' : 'text-slate-700 hover:bg-slate-50'}`}
+                    >
+                      <span>👁</span> {name}{viewAs === name ? ' ✓' : ''}
+                    </button>
+                  ))}
+                  {viewAs && (
+                    <button
+                      type="button"
+                      onClick={() => switchView(null)}
+                      className="w-full text-right text-xs font-bold text-blue-600 hover:bg-blue-50 p-2 rounded-lg transition cursor-pointer flex items-center gap-2"
+                    >
+                      <span>↺</span> חזרה לתצוגה שלי
+                    </button>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={handleLogout}

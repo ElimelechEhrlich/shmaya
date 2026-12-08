@@ -97,7 +97,7 @@ export const CustomerService = {
                 customerId = data?.id ?? null;
                 if (!customerId) throw new Error('נכשלה הפקת מזהה לקוח ייחודי');
                 await PersistenceAdapter.insertLog(
-    authService.getCurrentUser() ?? 'unknown', 'הוספת לקוח', 'customer',
+    authService.getActor() ?? 'unknown', 'הוספת לקוח', 'customer',
     customerId, formData.customerDetails?.fullName ?? ''
 );
                 await CustomerService.syncTasks(customerId, formData, false);
