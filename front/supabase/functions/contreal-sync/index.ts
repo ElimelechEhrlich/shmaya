@@ -31,7 +31,14 @@
 // פריסה: supabase functions deploy contreal-sync --no-verify-jwt
 //   (--no-verify-jwt הכרחי: ההפניה של קונטריל ל-/callback היא GET בלי כותרת Authorization.)
 //
-// Secrets: SITE_URL (קיים), CONTREAL_ADMIN_KEY (חדש, לשלב 0).
+// הרשאות לפעולות POST (מיגרציה 0031 — כניסה עם סיסמה):
+//   * עובד מחובר: כותרת Authorization עם ה-JWT של Supabase Auth (supabase.functions.invoke שולח
+//     אותו אוטומטית), ו-app_metadata.shmaya_user של המשתמש הוא אחד מ-SHMAYA_USERS.
+//     עובד שאינו מנהל: completed_tasks רק שלו, task_details רק למשימה שמשויכת אליו.
+//   * pg_cron: כותרת x-cron-secret = CONTREAL_CRON_SECRET, ורק action "sync".
+//   כל השאר (כולל מפתח ה-anon בלבד) — 401.
+//
+// Secrets: SITE_URL (קיים), CONTREAL_ADMIN_KEY, CONTREAL_CRON_SECRET (לסנכרון האוטומטי).
 // SUPABASE_URL ו-SUPABASE_SERVICE_ROLE_KEY מסופקים אוטומטית ע"י Supabase.
 //
 // טבלאות: contreal_auth (0026), contreal_task_link + contreal_user_map (0027).
@@ -48,6 +55,8 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const SITE_URL = Deno.env.get("SITE_URL");
 const ADMIN_KEY = Deno.env.get("CONTREAL_ADMIN_KEY");
+// הסנכרון האוטומטי (pg_cron, מיגרציה 0032) שולח את הסוד הזה בכותרת x-cron-secret.
+const CRON_SECRET = Deno.env.get("CONTREAL_CRON_SECRET");
 
 const REDIRECT_URI = `${SUPABASE_URL}/functions/v1/contreal-sync/callback`;
 
@@ -314,9 +323,41 @@ function matchShmayaUser(contrealName: string): string | null {
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+const CONTREAL_MANAGERS = ["מוישי"]; // זהה ל-CONTREAL_MANAGERS ב-authService.ts
+
+type Caller = { kind: "cron" } | { kind: "staff"; user: string };
+
+/** השוואה בזמן קבוע (לא חושפת אורך משותף דרך תזמון). */
+function safeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a), eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+/** מי קורא: pg_cron (סוד משותף) או עובד מחובר (JWT של Supabase Auth + app_metadata). אחרת null. */
+async function authorizeCaller(req: Request): Promise<Caller | null> {
+  const cronHeader = req.headers.get("x-cron-secret");
+  if (cronHeader !== null) {
+    return CRON_SECRET && safeEqual(cronHeader, CRON_SECRET) ? { kind: "cron" } : null;
+  }
+  const token = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+  if (!token) return null;
+  const { data, error } = await db.auth.getUser(token);
+  if (error || !data?.user) return null;
+  const name = (data.user.app_metadata as Record<string, unknown> | undefined)?.shmaya_user;
+  return typeof name === "string" && SHMAYA_USERS.includes(name) ? { kind: "staff", user: name } : null;
+}
+
 async function handleAction(req: Request): Promise<Response> {
+  const caller = await authorizeCaller(req);
+  if (!caller) return json({ ok: false, error: "unauthorized" }, 401);
+
   let body: { action?: string; subtaskId?: string; source?: string; user?: string | null } = {};
   try { body = await req.json(); } catch { /* empty body */ }
+  if (caller.kind === "cron" && body.action !== "sync") return json({ ok: false, error: "forbidden" }, 403);
+  const isManager = caller.kind === "staff" && CONTREAL_MANAGERS.includes(caller.user);
+
   switch (body.action) {
     case "status": {
       const auth = await readAuth();
@@ -326,18 +367,27 @@ async function handleAction(req: Request): Promise<Response> {
       const result = await runSync();
       // הסנכרון האוטומטי (pg_cron, מיגרציה 0028) רושם ביומן הפעולות רק כשמשהו השתנה.
       // סנכרון ידני נרשם מהדשבורד.
-      if (body.source === "cron" && result.ok) await logCronSync(result as any);
+      if (caller.kind === "cron" && result.ok) await logCronSync(result as any);
       return json(result);
     }
     case "push_status":
       if (!isUuid(body.subtaskId)) return json({ ok: false, error: "bad_subtask_id" }, 400);
       return json(await pushSubtaskStatus(body.subtaskId!));
-    case "task_details":
+    case "task_details": {
       if (!isUuid(body.subtaskId)) return json({ ok: false, error: "bad_subtask_id" }, 400);
+      // עובד שאינו מנהל רואה פרטים רק של משימה שמשויכת אליו (כמו ברשימה בדשבורד)
+      if (!isManager && caller.kind === "staff") {
+        const { data: link } = await db.from("contreal_task_link").select("assigned_to").eq("subtask_id", body.subtaskId!).maybeSingle();
+        if (link && !(link.assigned_to ?? []).includes(caller.user)) return json({ ok: false, error: "forbidden" }, 403);
+      }
       return json(await taskDetails(body.subtaskId!));
-    case "completed_tasks":
+    }
+    case "completed_tasks": {
       if (body.user != null && !SHMAYA_USERS.includes(body.user)) return json({ ok: false, error: "bad_user" }, 400);
-      return json(await completedTasks(body.user ?? null));
+      // מנהל: כולן או של עובד מסוים; עובד: תמיד רק שלו, מה שלא נשלח
+      const user = isManager ? (body.user ?? null) : (caller as { user: string }).user;
+      return json(await completedTasks(user));
+    }
     default:
       return json({ ok: false, error: `unknown_action: ${body.action}` }, 400);
   }
