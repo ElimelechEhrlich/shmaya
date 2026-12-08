@@ -39,6 +39,18 @@ export type DeviceCodeResult =
   | { ok: true }
   | { ok: false; error: 'bad_code' | 'expired' | 'locked' | 'no_code' | 'wait' | 'too_many' | 'email_failed' | 'unauthorized' | 'network'; attemptsLeft?: number; retryInSec?: number };
 
+export interface StaffDevice {
+  sessionId: string;
+  user: string;
+  device: string;
+  ip: string | null;
+  verifiedAt: string;
+  lastActive: string;
+  isCurrent: boolean;
+}
+
+export type DevicesResult = { ok: true; devices: StaffDevice[] } | { ok: false; error: string };
+
 export interface AuthService {
   /** שם + סיסמה. needsCode = המכשיר עוד לא אומת בקוד מהמייל (db/migrations/0033). */
   login(username: string | null | undefined, password: string): Promise<LoginResult>;
@@ -55,6 +67,10 @@ export interface AuthService {
   /** מי שבאמת מחובר — לרישום פעולות (updated_by, logs). */
   getActor(): string | null;
   canViewAs(): boolean;
+  /** מנהל (המחובר באמת, לא "הצג כ…") — רואה ומנתק מכשירים מחוברים. */
+  canManageDevices(): boolean;
+  listDevices(): Promise<DevicesResult>;
+  revokeDevice(sessionId: string): Promise<{ ok: boolean; error?: string }>;
   getViewAs(): string | null;
   setViewAs(name: string | null): void;
   canDelete(): boolean;
@@ -175,6 +191,34 @@ export const authService: AuthService = {
   canViewAs(): boolean {
     const actor = this.getActor();
     return !!actor && VIEW_AS_MANAGERS.includes(actor);
+  },
+
+  canManageDevices(): boolean {
+    return this.canViewAs();
+  },
+
+  async listDevices(): Promise<DevicesResult> {
+    const res = await callStaffDevice({ action: 'list_devices' });
+    if (!res || res.ok !== true || !Array.isArray(res.devices)) {
+      return { ok: false, error: typeof res?.error === 'string' ? res.error : 'network' };
+    }
+    const current = res.currentSessionId;
+    const devices = (res.devices as Record<string, unknown>[]).map(d => ({
+      sessionId: String(d.sessionId),
+      user: String(d.user ?? ''),
+      device: String(d.device ?? ''),
+      ip: typeof d.ip === 'string' ? d.ip : null,
+      verifiedAt: String(d.verifiedAt ?? ''),
+      lastActive: String(d.lastActive ?? ''),
+      isCurrent: d.sessionId === current,
+    }));
+    return { ok: true, devices };
+  },
+
+  async revokeDevice(sessionId: string): Promise<{ ok: boolean; error?: string }> {
+    const res = await callStaffDevice({ action: 'revoke_device', sessionId });
+    if (res?.ok === true) return { ok: true };
+    return { ok: false, error: typeof res?.error === 'string' ? res.error : 'network' };
   },
 
   getViewAs(): string | null {

@@ -7,6 +7,9 @@
 //   status            → { ok, trusted }
 //   send              → שולח קוד בן 6 ספרות ל-NOTIFICATION_EMAIL (אותה כתובת של "נוסף לקוח חדש")
 //   verify { code }   → אם נכון: הסשן נרשם ב-staff_sessions → { ok, trusted: true }
+// ניהול מכשירים (0034) — רק מנהל (MANAGERS) ממכשיר מאומת:
+//   list_devices              → { ok, currentSessionId, devices: [{ sessionId, user, userAgent, ip, verifiedAt, lastActive }] }
+//   revoke_device { sessionId } → מנתק את המכשיר (מוחק את הסשן; כניסה חוזרת דורשת סיסמה + קוד)
 //
 // הגבלות: קוד תקף 10 דקות; 5 ניסיונות לקוד; מינימום 60 שניות בין שליחות;
 // עד 5 שליחות לסשן (אחר כך צריך להתחבר מחדש). רק hash של הקוד נשמר.
@@ -17,6 +20,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SHMAYA_USERS = ["מוישי", "יוחנן", "שמוליק"];
+// מי מנהל את המכשירים — כמו VIEW_AS_MANAGERS באתר
+const MANAGERS = ["מוישי"];
 const CODE_TTL_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const MAX_SENDS = 5;
@@ -118,11 +123,35 @@ Deno.serve(async (req: Request) => {
     return json({ ok: false, error: "unauthorized" }, 401);
   }
 
-  let body: { action?: string; code?: string } = {};
+  let body: { action?: string; code?: string; sessionId?: string } = {};
   try { body = await req.json(); } catch { /* empty body */ }
 
   const { data: trustedRow } = await db.from("staff_sessions").select("session_id")
     .eq("session_id", sessionId).eq("user_id", user.id).maybeSingle();
+
+  if (body.action === "list_devices" || body.action === "revoke_device") {
+    if (!trustedRow || !MANAGERS.includes(name)) return json({ ok: false, error: "forbidden" }, 403);
+    if (body.action === "revoke_device") {
+      const target = String(body.sessionId ?? "");
+      if (!/^[0-9a-f-]{36}$/i.test(target)) return json({ ok: false, error: "bad_request" }, 400);
+      if (target === sessionId) return json({ ok: false, error: "own_device" }, 400);
+      const { data: revoked, error: rvErr } = await db.rpc("revoke_staff_device", { target });
+      if (rvErr) { console.error("staff-device: revoke", rvErr); return json({ ok: false, error: "server" }, 500); }
+      return json({ ok: true, revoked: revoked === true });
+    }
+    await db.rpc("cleanup_staff_sessions");
+    const { data: rows, error: lsErr } = await db.rpc("list_staff_devices");
+    if (lsErr) { console.error("staff-device: list", lsErr); return json({ ok: false, error: "server" }, 500); }
+    return json({
+      ok: true,
+      currentSessionId: sessionId,
+      devices: (rows ?? []).map((r: Record<string, unknown>) => ({
+        sessionId: r.session_id, user: r.shmaya_user, userAgent: r.user_agent ?? "", ip: r.ip ?? null,
+        device: describeDevice(String(r.user_agent ?? "")), verifiedAt: r.verified_at, lastActive: r.last_active,
+      })),
+    });
+  }
+
   if (trustedRow) return json({ ok: true, trusted: true });
 
   switch (body.action) {
