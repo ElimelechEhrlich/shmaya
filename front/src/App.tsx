@@ -9,6 +9,7 @@ import Tasks from './pages/Tasks';
 import AddCustomer from './pages/AddCustomer';
 import ProtectedRoute from './comps/ProtectedRoute';
 import Logs from './pages/Logs';
+import Devices from './pages/Devices';
 import TaskDetails from './pages/TaskDetails';
 import CustomerCard from './comps/CustomerCard';
 import { ModalProvider } from './contexts/ModalContext';
@@ -40,6 +41,7 @@ function App(): React.ReactElement {
         <Route path="tasks" element={<Tasks />} />
         <Route path="tasks/:id" element={<TaskDetails />} />
         <Route path="logs" element={<Logs />} />
+        <Route path="devices" element={<Devices />} />
       </Route>
     </Routes>
     </ModalProvider>

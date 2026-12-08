@@ -46,6 +46,7 @@ Every concern has exactly one owner. Putting code in the wrong place is a real b
 Real login with Supabase Auth. The user types a name (no list of names on the page) and a personal password; the name maps to an internal email in `USER_EMAILS` (`src/services/authService.ts`), e.g. `yochanan@shmayas.com` (not a real mailbox). The session is stored by supabase-js, so a device stays signed in until "התנתקות" (`authService.logout` → `signOut({ scope: 'local' })`, this device only).
 
 - **Device code, first time only (`0033`)**: a new session sees nothing until it is verified. The login page calls the `staff-device` function (`send` / `verify`), which emails a 6-digit code to `NOTIFICATION_EMAIL` (the same address as the new-customer mail, via Resend) and, on the right code, adds the JWT's `session_id` to `staff_sessions`. `public.is_staff()` requires that row, so the trust is per device session: it survives token refreshes and ends at logout. Limits: 10 min per code, 5 attempts, 60 s between sends, 5 sends per session; only a hash is stored. Both tables are service role only. To approve a device by hand: insert its `session_id` into `staff_sessions`; to drop all trusted devices of a user: delete his rows.
+- **Connected devices (`0034`, `/admin/devices`, manager only)**: lists every verified, still signed-in device (user, device from the user agent, IP, last active) and disconnects one: `staff-device` `list_devices` / `revoke_device` → `public.revoke_staff_device()` deletes the `staff_sessions` row (data blocked at once) and the `auth.sessions` row (refresh token revoked). The manager cannot disconnect his own current device from there (use התנתקות). `ProtectedRoute` re-checks `is_staff()` every 2 minutes and on tab focus, so a disconnected device returns to the login page.
 - **"View as" (`VIEW_AS_MANAGERS`, מוישי)**: the header menu lets the manager see the app exactly as another employee does (`localStorage.view_as`). `getCurrentUser()` is the viewed user (all UI decisions); `getActor()` is the real user and is used for every write attribution (`updated_by`, logs). Data access is unchanged (all staff see all rows).
 
 - A user counts as staff only if `app_metadata.shmaya_user` is one of `ALLOWED_USERS`. Only the service role can set `app_metadata`, so a self-made account is never staff. `authService.login` rejects a non-staff account even with the right password, and `ProtectedRoute` lets in only a restored staff session. `localStorage.user_name` is a display cache only.
@@ -69,6 +70,7 @@ All authenticated routes are nested under `/admin/*` inside `<Layout>` (Sidebar 
 - `/admin/customers/:id` → `CustomerCard` (powered by `useCustomer`)
 - `/admin/tasks` → `Tasks` (subtask-centric, cross-customer)
 - `/admin/tasks/:id` → `TaskDetails` (placeholder)
+- `/admin/devices` → `Devices` (manager only: connected devices, disconnect)
 - `/admin/logs` → `Logs` (live from `logs` table; Excel export). Two tabs: "יומן פעולות" (everything except Contreal syncs) and "סנכרוני קונטריל" (`action = CONTREAL_SYNC_LOG_ACTION`, manual and cron), filtered in the query so syncs never fill the 500-row limit.
 
 ## Task generation
@@ -115,6 +117,7 @@ Migrations applied (in order):
 - `db/migrations/0030_explicit_api_grants.sql` — explicit Data API grants for all existing tables (GRANT only; a no-op on the live DB, needed only if the schema is recreated).
 - `db/migrations/0031_staff_only_access.sql` / `0032_contreal_cron_secret.sql` — login with password: staff-only RLS, no anon access, cron secret (see "Login and data access").
 - `db/migrations/0033_staff_device_verification.sql` — email code once per device (`staff_sessions`, `staff_device_codes`, `is_staff()` checks the session).
+- `db/migrations/0034_staff_device_management.sql` — connected devices list + disconnect (service-role functions used by `staff-device`).
 
 ### New tables need explicit grants
 

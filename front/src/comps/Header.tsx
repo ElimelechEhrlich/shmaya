@@ -32,6 +32,7 @@ export default function Header({ onMenuClick }: HeaderProps):React.ReactElement 
     if (path.includes('customers')) return 'לקוחות';
     if (path.includes('tasks')) return 'ניהול משימות';
     if (path.includes('logs')) return 'יומן פעולות';
+    if (path.includes('devices')) return 'מכשירים מחוברים';
     return 'מערכת ניהול';
   };
 
@@ -109,6 +110,15 @@ export default function Header({ onMenuClick }: HeaderProps):React.ReactElement 
                     </button>
                   )}
                 </div>
+              )}
+              {authService.canManageDevices() && (
+                <button
+                  type="button"
+                  onClick={() => { setIsDropdownOpen(false); navigate('/admin/devices'); }}
+                  className="w-full text-right text-xs font-bold text-slate-700 hover:bg-slate-50 p-2 rounded-lg transition cursor-pointer flex items-center gap-2"
+                >
+                  <span>💻</span> מכשירים מחוברים
+                </button>
               )}
               <button
                 type="button"

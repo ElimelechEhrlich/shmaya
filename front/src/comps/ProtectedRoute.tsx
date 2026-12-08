@@ -29,7 +29,22 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps): React
                 setState('out');
             }
         });
-        return () => { cancelled = true; sub.subscription.unsubscribe(); };
+        // מכשיר שהמנהל ניתק (מכשירים מחוברים) — הנתונים נחסמים מיד ב-DB; כאן חוזרים למסך
+        // הכניסה: בדיקה כל 2 דקות ובכל חזרה ללשונית
+        const recheck = () => {
+            authService.restoreSession().then(name => {
+                if (!cancelled && !name) setState('out');
+            }).catch(() => {});
+        };
+        const timer = window.setInterval(recheck, 2 * 60 * 1000);
+        const onVisible = () => { if (document.visibilityState === 'visible') recheck(); };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            cancelled = true;
+            sub.subscription.unsubscribe();
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
     }, []);
 
     if (state === 'checking') {
