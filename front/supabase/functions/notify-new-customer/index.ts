@@ -1,4 +1,4 @@
-// Supabase Edge Function: notify-new-customer
+// Supabase Edge Function: notify-new-customer (פרוס בשם smart-endpoint — אליו פונה הטריגר על customers)
 //
 // מטרה: כשנוסף לקוח חדש לטבלת customers, שולח מייל התראה למזכיר/ה
 // עם שם הלקוח וקישור ישיר לכרטיס הלקוח במערכת.
@@ -8,6 +8,8 @@
 // דורש 3 secrets מוגדרים ב-Supabase (Project Settings → Edge Functions → Secrets):
 //   RESEND_API_KEY     - המפתח מ-resend.com
 //   NOTIFICATION_EMAIL  - הכתובת שאליה יישלחו ההתראות (כרגע placeholder, יש לעדכן)
+//   EMAIL_FROM          - (רשות) כתובת השולח, למשל "שמעיה <noreply@shmayas.com>" — דומיין מאומת ב-Resend.
+//                         בלי זה: onboarding@resend.dev, שמותר לשלוח ממנו רק לבעל חשבון Resend.
 //   SITE_URL            - כתובת הבסיס של האפליקציה, למשל https://shmaya.vercel.app
 //                         (בלי / בסוף)
 //
@@ -20,7 +22,26 @@
 //   - נתיב כרטיס הלקוח: /admin/customers/:id (App.tsx) — הראוט מקונן תחת
 //     /admin עם ProtectedRoute, לא /customers/:id כפי שהונח קודם.
 
+// רק הטריגר במסד מפעיל את הפונקציה: הוא שולח את מפתח ה-service role (ראה pg_trigger
+// "notify-new-customer"). המפתח הציבורי (anon) של האתר עובר את בדיקת ה-JWT של Supabase,
+// ולכן בלי הבדיקה הזו כל אחד יכול היה לשלוח למשרד מיילים מזויפים על "לקוח חדש".
+// הפונקציה חייבת להיות פרוסה עם verify_jwt: true — אחרת אפשר לזייף את ה-role.
+function isServiceCaller(req: Request): boolean {
+  // החתימה של ה-JWT כבר נבדקה ע"י Supabase (verify_jwt: true), אז מספיק לקרוא את התפקיד שבו.
+  const token = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(part + "=".repeat((4 - part.length % 4) % 4)));
+    return claims.role === "service_role";
+  } catch {
+    return false;
+  }
+}
+
 Deno.serve(async (req: Request) => {
+  if (!isServiceCaller(req)) {
+    return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "Content-Type": "application/json" } });
+  }
   try {
       const payload = await req.json();
 
@@ -72,7 +93,7 @@ Deno.serve(async (req: Request) => {
                                                                                                                                                                                                                                         "Content-Type": "application/json",
                                                                                                                                                                                                                                               },
                                                                                                                                                                                                                                                     body: JSON.stringify({
-                                                                                                                                                                                                                                                            from: "שמעיה - מערכת ניהול משימות <onboarding@resend.dev>",
+                                                                                                                                                                                                                                                            from: Deno.env.get("EMAIL_FROM") || "שמעיה - מערכת ניהול משימות <onboarding@resend.dev>",
                                                                                                                                                                                                                                                                     to: notificationEmail.split(",").map((e) => e.trim()),
                                                                                                                                                                                                                                                                             subject: `נוסף לקוח חדש: ${customerName}`,
                                                                                                                                                                                                                                                                                     html: emailHtml,
