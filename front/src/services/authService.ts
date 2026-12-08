@@ -42,6 +42,8 @@ export type DeviceCodeResult =
 export interface StaffDevice {
   sessionId: string;
   user: string;
+  /** השם שניתן למכשיר; null = אין, ואז מוצג הניחוש (device). */
+  deviceName: string | null;
   device: string;
   ip: string | null;
   verifiedAt: string;
@@ -58,8 +60,9 @@ export interface AuthService {
   restoreSession(): Promise<string | null>;
   /** יש סשן של עובד במכשיר אבל הוא עוד לא אומת בקוד → שם העובד; אחרת null. */
   pendingVerification(): Promise<string | null>;
-  sendDeviceCode(): Promise<DeviceCodeResult>;
-  verifyDeviceCode(code: string): Promise<DeviceCodeResult>;
+  sendDeviceCode(deviceName?: string): Promise<DeviceCodeResult>;
+  /** deviceName — השם שהעובד נתן למכשיר (מוצג במסך מכשירים מחוברים). */
+  verifyDeviceCode(code: string, deviceName?: string): Promise<DeviceCodeResult>;
   isAuthenticated(): boolean;
   logout(): Promise<void>;
   /** המשתמש שהמסך מוצג עבורו (העובד ש"מוצגים כ…" אצל מנהל, אחרת המחובר). */
@@ -71,6 +74,7 @@ export interface AuthService {
   canManageDevices(): boolean;
   listDevices(): Promise<DevicesResult>;
   revokeDevice(sessionId: string): Promise<{ ok: boolean; error?: string }>;
+  renameDevice(sessionId: string, name: string): Promise<{ ok: boolean; error?: string }>;
   getViewAs(): string | null;
   setViewAs(name: string | null): void;
   canDelete(): boolean;
@@ -150,12 +154,12 @@ export const authService: AuthService = {
     return (await sessionIsTrusted()) === false ? name : null;
   },
 
-  async sendDeviceCode(): Promise<DeviceCodeResult> {
-    return toCodeResult(await callStaffDevice({ action: 'send' }));
+  async sendDeviceCode(deviceName?: string): Promise<DeviceCodeResult> {
+    return toCodeResult(await callStaffDevice({ action: 'send', deviceName }));
   },
 
-  async verifyDeviceCode(code: string): Promise<DeviceCodeResult> {
-    const result = toCodeResult(await callStaffDevice({ action: 'verify', code }));
+  async verifyDeviceCode(code: string, deviceName?: string): Promise<DeviceCodeResult> {
+    const result = toCodeResult(await callStaffDevice({ action: 'verify', code, deviceName }));
     if (result.ok) {
       const { data } = await supabase.auth.getSession();
       const name = staffNameOf(data.session?.user);
@@ -206,6 +210,7 @@ export const authService: AuthService = {
     const devices = (res.devices as Record<string, unknown>[]).map(d => ({
       sessionId: String(d.sessionId),
       user: String(d.user ?? ''),
+      deviceName: typeof d.deviceName === 'string' && d.deviceName ? d.deviceName : null,
       device: String(d.device ?? ''),
       ip: typeof d.ip === 'string' ? d.ip : null,
       verifiedAt: String(d.verifiedAt ?? ''),
@@ -217,6 +222,12 @@ export const authService: AuthService = {
 
   async revokeDevice(sessionId: string): Promise<{ ok: boolean; error?: string }> {
     const res = await callStaffDevice({ action: 'revoke_device', sessionId });
+    if (res?.ok === true) return { ok: true };
+    return { ok: false, error: typeof res?.error === 'string' ? res.error : 'network' };
+  },
+
+  async renameDevice(sessionId: string, name: string): Promise<{ ok: boolean; error?: string }> {
+    const res = await callStaffDevice({ action: 'rename_device', sessionId, name });
     if (res?.ok === true) return { ok: true };
     return { ok: false, error: typeof res?.error === 'string' ? res.error : 'network' };
   },

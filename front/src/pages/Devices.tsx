@@ -20,6 +20,7 @@ export default function Devices(): React.ReactElement {
   const [devices, setDevices] = useState<StaffDevice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const allowed = authService.canManageDevices();
 
   const load = useCallback(async () => {
@@ -50,6 +51,16 @@ export default function Devices(): React.ReactElement {
     const r = await authService.revokeDevice(d.sessionId);
     setBusyId(null);
     if (!r.ok) { setError('הניתוק נכשל — נסה שוב'); return; }
+    await load();
+  };
+
+  const saveName = async () => {
+    if (!editing) return;
+    setBusyId(editing.id);
+    const r = await authService.renameDevice(editing.id, editing.name.trim());
+    setBusyId(null);
+    if (!r.ok) { setError('שמירת השם נכשלה — נסה שוב'); return; }
+    setEditing(null);
     await load();
   };
 
@@ -87,13 +98,38 @@ export default function Devices(): React.ReactElement {
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
           {devices.map(d => (
             <div key={d.sessionId} className="flex items-center gap-4 p-4 flex-wrap" data-testid="device-row">
-              <div className="text-2xl" aria-hidden>{deviceIcon(d.device)}</div>
+              <div className="text-2xl" aria-hidden>{deviceIcon(d.deviceName ?? d.device)}</div>
               <div className="flex-1 min-w-[12rem]">
-                <p className="font-bold text-slate-800">
-                  {d.user}
-                  <span className="font-normal text-slate-500"> · {d.device}</span>
-                  {d.isCurrent && <span className="mr-2 text-[11px] font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded-full">המכשיר הזה</span>}
-                </p>
+                {editing?.id === d.sessionId ? (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-slate-800">{d.user} ·</span>
+                    <input
+                      autoFocus
+                      value={editing.name}
+                      maxLength={60}
+                      onChange={e => setEditing({ id: d.sessionId, name: e.target.value })}
+                      onKeyDown={e => { if (e.key === 'Enter') saveName(); if (e.key === 'Escape') setEditing(null); }}
+                      aria-label="שם המכשיר"
+                      className="border-2 border-slate-200 focus:border-slate-800 outline-none rounded-lg px-2 py-1 text-sm font-bold text-slate-700 min-w-[12rem]"
+                    />
+                    <button type="button" onClick={saveName} disabled={busyId === d.sessionId} className="text-xs font-bold text-white bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-60">שמור</button>
+                    <button type="button" onClick={() => setEditing(null)} className="text-xs font-bold text-slate-500 hover:underline cursor-pointer">ביטול</button>
+                  </div>
+                ) : (
+                  <p className="font-bold text-slate-800">
+                    {d.user}
+                    <span className="font-normal text-slate-500"> · {d.deviceName ?? d.device}</span>
+                    {!d.deviceName && <span className="text-[11px] font-normal text-slate-400"> (זוהה אוטומטית — ייתכן שלא מדויק)</span>}
+                    {d.isCurrent && <span className="mr-2 text-[11px] font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded-full">המכשיר הזה</span>}
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ id: d.sessionId, name: d.deviceName ?? '' })}
+                      className="mr-2 text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+                    >
+                      ✏️ שנה שם
+                    </button>
+                  </p>
+                )}
                 <p className="text-xs text-slate-500 mt-1">
                   פעיל לאחרונה <bdi>{formatDate(d.lastActive)}</bdi> · אומת <bdi>{formatDate(d.verifiedAt)}</bdi>
                   {d.ip && <> · כתובת <bdi dir="ltr">{d.ip}</bdi></>}

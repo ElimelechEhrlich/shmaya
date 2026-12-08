@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { authService, type DeviceCodeResult } from "../services/authService";
+import { guessDeviceName } from "../utils/guessDeviceName";
 
 const LOGIN_ERRORS: Record<string, string> = {
   missing_user: 'יש להקליד שם משתמש',
@@ -36,6 +37,7 @@ export default function Login(): React.ReactElement {
   const [username, setUsername] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [code, setCode] = useState<string>('');
+  const [deviceName, setDeviceName] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
@@ -46,10 +48,10 @@ export default function Login(): React.ReactElement {
     navigate(searchParams.get('redirect') || '/admin/dashboard', { replace: true });
   }, [navigate, searchParams]);
 
-  const sendCode = useCallback(async () => {
+  const sendCode = useCallback(async (name?: string) => {
     setError(null);
     setInfo(null);
-    const r = await authService.sendDeviceCode();
+    const r = await authService.sendDeviceCode(name);
     if (r.ok) setInfo('שלחנו קוד בן 6 ספרות למייל המשרד');
     else if (r.error === 'wait') setInfo(codeErrorText(r));
     else setError(codeErrorText(r));
@@ -60,7 +62,9 @@ export default function Login(): React.ReactElement {
     setPassword('');
     setCode('');
     setStep('code');
-    await sendCode();
+    const guess = await guessDeviceName().catch(() => '');
+    setDeviceName(prev => prev || guess);
+    await sendCode(guess);
   }, [sendCode]);
 
   // "המכשיר זוכר": סשן שמור ומאומת → נכנסים ישר. סשן בלי קוד → ממשיכים לשלב הקוד.
@@ -95,8 +99,9 @@ export default function Login(): React.ReactElement {
     setError(null);
     const clean = code.replace(/\D/g, '');
     if (clean.length !== 6) { setError('יש להקליד את 6 הספרות מהמייל'); return; }
+    if (!deviceName.trim()) { setError('יש לתת שם למכשיר'); return; }
     setBusy(true);
-    const r = await authService.verifyDeviceCode(clean);
+    const r = await authService.verifyDeviceCode(clean, deviceName.trim());
     setBusy(false);
     if (r.ok) { goIn(); return; }
     setCode('');
@@ -105,7 +110,7 @@ export default function Login(): React.ReactElement {
 
   const handleResend = async () => {
     setBusy(true);
-    await sendCode();
+    await sendCode(deviceName.trim() || undefined);
     setBusy(false);
   };
 
@@ -172,6 +177,17 @@ export default function Login(): React.ReactElement {
                 dir="ltr"
                 className={`${inputClass(error)} text-center ${code ? 'tracking-[0.5em] text-xl' : ''}`}
               />
+              <label className="block">
+                <span className="block text-[11px] font-bold text-slate-500 mb-1">שם המכשיר (למשל: הגלקסי של אלימלך)</span>
+                <input
+                  type="text"
+                  value={deviceName}
+                  maxLength={60}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDeviceName(e.target.value)}
+                  aria-label="שם המכשיר"
+                  className={`${inputClass(null)} p-3 text-sm`}
+                />
+              </label>
               {error && <p className="text-red-500 text-xs font-bold text-center" role="alert">{error}</p>}
               <button
                 type="submit"
