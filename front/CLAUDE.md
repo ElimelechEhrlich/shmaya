@@ -41,9 +41,21 @@ Every concern has exactly one owner. Putting code in the wrong place is a real b
 - No business-type string literal (`'זעיר'`, `'מורשה'`, …) is compared inside any component — components call Registry helpers (`isEmployerType`, `isRepresentationAllowed`, `BUSINESS_TYPE_OPTIONS`).
 - Form boolean selects route through `coerceBool` + `boolToOption`. Raw `JSON.parse(e.target.value)` is forbidden for form-bound booleans.
 
-## Auth (single-user, client-side)
+## Login and data access
 
-`src/services/authService.js` only accepts the username `"מוישי"` and stores `is_authenticated` / `user_name` in `localStorage`. `ProtectedRoute` checks `localStorage` and redirects to `/`. There is no Supabase auth — the anon key is shipped to the browser. RLS is the only thing standing between the app and a data wipe; verify policies before going live.
+Real login with Supabase Auth. The login page keeps the name picker and adds a personal password; the name maps to an internal email in `USER_EMAILS` (`src/services/authService.ts`), e.g. `yochanan@shmayas.com` (not a real mailbox). The session is stored by supabase-js, so a device stays signed in until "התנתקות" (`authService.logout` → `signOut`).
+
+- A user counts as staff only if `app_metadata.shmaya_user` is one of `ALLOWED_USERS`. Only the service role can set `app_metadata`, so a self-made account is never staff. `authService.login` rejects a non-staff account even with the right password, and `ProtectedRoute` lets in only a restored staff session. `localStorage.user_name` is a display cache only.
+- **The real lock is in the database (`0031_staff_only_access.sql`)**: anon has no grants in `public` and no access to the `customer-files` bucket. App tables have RLS `staff_all` (`public.is_staff()`), `contreal_task_link` is staff read-only, and `contreal_auth` / `contreal_user_map` are service role only.
+- `contreal-sync` POST actions require a staff JWT, or `x-cron-secret` = `CONTREAL_CRON_SECRET` for pg_cron (`0032`, value kept in Vault as `contreal_cron_secret`). A non-manager gets `completed_tasks` only for himself and `task_details` only for his own tasks.
+- **Setup (Supabase dashboard):**
+  1. Authentication → Sign In / Providers: turn off "Allow new users to sign up".
+  2. Authentication → Users → Add user, one per staff member, with the email from `USER_EMAILS`, a password and "Auto Confirm User".
+  3. SQL: `UPDATE auth.users SET raw_app_meta_data = raw_app_meta_data || '{"shmaya_user":"<name>"}' WHERE email = '<email>';`
+  4. Run `0031`, then create the Vault secret, set `CONTREAL_CRON_SECRET`, and run `0032`.
+  5. Redeploy `contreal-sync`.
+- **New user:** add the name to `ALLOWED_USERS`, `USER_EMAILS`, `SHMAYA_USERS` (function) and the list in `public.is_staff()`, then create the Auth user with `app_metadata`.
+- **Block a user:** in the dashboard, Authentication → Users → the user → Ban user or Delete user.
 
 ## Routing
 
@@ -98,16 +110,19 @@ Migrations applied (in order):
 - `0009`–`0025` — see the files in `db/migrations/`.
 - `db/migrations/0026_contreal_auth.sql` / `0027_contreal_tasks.sql` / `0028_contreal_sync_cron.sql` / `0029_contreal_sync_every_5_min.sql` — Contreal sync (see below).
 - `db/migrations/0030_explicit_api_grants.sql` — explicit Data API grants for all existing tables (GRANT only; a no-op on the live DB, needed only if the schema is recreated).
+- `db/migrations/0031_staff_only_access.sql` / `0032_contreal_cron_secret.sql` — login with password: staff-only RLS, no anon access, cron secret (see "Login and data access").
 
 ### New tables need explicit grants
 
 Since 30/10/2026 Supabase no longer grants Data API access automatically to new tables in `public`. A table created without grants is unreachable from supabase-js / PostgREST ("permission denied"). **Every migration that creates a table must also grant it**, in the same file, choosing the narrowest access that fits:
 
 ```sql
--- browser reads + writes (RLS still applies)
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.my_table TO anon, authenticated, service_role;
--- browser read-only, server writes (like contreal_task_link)
-GRANT SELECT ON public.my_table TO anon, authenticated;
+-- site reads + writes (staff only, since 0031 — never grant anon)
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.my_table TO authenticated, service_role;
+ALTER TABLE public.my_table ENABLE ROW LEVEL SECURITY;
+CREATE POLICY staff_all ON public.my_table FOR ALL TO authenticated USING (public.is_staff()) WITH CHECK (public.is_staff());
+-- site read-only, server writes (like contreal_task_link)
+GRANT SELECT ON public.my_table TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.my_table TO service_role;
 -- server only, e.g. secrets (like contreal_auth)
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.my_table TO service_role;
@@ -193,7 +208,7 @@ CREATE TABLE public.logs (
 
 **Dropped tables (0007, 2026-06-23):** `business_details`, `income_tax_cases`, `vat_cases`, `insurance_cases`, `payment_details` — all data was backfilled to `customers` in migration 0005 before the drop.
 
-RLS reminder: a Supabase table created via the dashboard defaults to RLS-enabled with zero policies, which silently blocks all writes from the anon key. If logs aren't persisting, that's the first thing to check.
+RLS reminder: since `0031` the browser talks to the DB as `authenticated` (never anon). A new table needs a grant to `authenticated` plus a `public.is_staff()` policy, or the app gets "permission denied" / empty results.
 
 ## `restrictedTo` — single-user lock
 

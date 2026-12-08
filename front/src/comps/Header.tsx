@@ -28,8 +28,8 @@ export default function Header({ onMenuClick }: HeaderProps):React.ReactElement 
   };
 
   // פונקציית התנתקות מהמערכת
-  const handleLogout = () => {
-    authService.logout();
+  const handleLogout = async () => {
+    await authService.logout();
     navigate('/');
   };
   
