@@ -43,18 +43,21 @@ Every concern has exactly one owner. Putting code in the wrong place is a real b
 
 ## Login and data access
 
-Real login with Supabase Auth. The login page keeps the name picker and adds a personal password; the name maps to an internal email in `USER_EMAILS` (`src/services/authService.ts`), e.g. `yochanan@shmayas.com` (not a real mailbox). The session is stored by supabase-js, so a device stays signed in until "התנתקות" (`authService.logout` → `signOut`).
+Real login with Supabase Auth. The user types a name (no list of names on the page) and a personal password; the name maps to an internal email in `USER_EMAILS` (`src/services/authService.ts`), e.g. `yochanan@shmayas.com` (not a real mailbox). The session is stored by supabase-js, so a device stays signed in until "התנתקות" (`authService.logout` → `signOut({ scope: 'local' })`, this device only).
+
+- **Device code, first time only (`0033`)**: a new session sees nothing until it is verified. The login page calls the `staff-device` function (`send` / `verify`), which emails a 6-digit code to `NOTIFICATION_EMAIL` (the same address as the new-customer mail, via Resend) and, on the right code, adds the JWT's `session_id` to `staff_sessions`. `public.is_staff()` requires that row, so the trust is per device session: it survives token refreshes and ends at logout. Limits: 10 min per code, 5 attempts, 60 s between sends, 5 sends per session; only a hash is stored. Both tables are service role only. To approve a device by hand: insert its `session_id` into `staff_sessions`; to drop all trusted devices of a user: delete his rows.
+- **"View as" (`VIEW_AS_MANAGERS`, מוישי)**: the header menu lets the manager see the app exactly as another employee does (`localStorage.view_as`). `getCurrentUser()` is the viewed user (all UI decisions); `getActor()` is the real user and is used for every write attribution (`updated_by`, logs). Data access is unchanged (all staff see all rows).
 
 - A user counts as staff only if `app_metadata.shmaya_user` is one of `ALLOWED_USERS`. Only the service role can set `app_metadata`, so a self-made account is never staff. `authService.login` rejects a non-staff account even with the right password, and `ProtectedRoute` lets in only a restored staff session. `localStorage.user_name` is a display cache only.
 - **The real lock is in the database (`0031_staff_only_access.sql`)**: anon has no grants in `public` and no access to the `customer-files` bucket. App tables have RLS `staff_all` (`public.is_staff()`), `contreal_task_link` is staff read-only, and `contreal_auth` / `contreal_user_map` are service role only.
-- `contreal-sync` POST actions require a staff JWT, or `x-cron-secret` = `CONTREAL_CRON_SECRET` for pg_cron (`0032`, value kept in Vault as `contreal_cron_secret`). A non-manager gets `completed_tasks` only for himself and `task_details` only for his own tasks.
+- `contreal-sync` POST actions require a staff JWT from a verified session (`staff_sessions`, like `is_staff()`), or `x-cron-secret` = `CONTREAL_CRON_SECRET` for pg_cron (`0032`, value kept in Vault as `contreal_cron_secret`). A non-manager gets `completed_tasks` only for himself and `task_details` only for his own tasks.
 - **Setup (Supabase dashboard):**
   1. Authentication → Sign In / Providers: turn off "Allow new users to sign up".
   2. Authentication → Users → Add user, one per staff member, with the email from `USER_EMAILS`, a password and "Auto Confirm User".
   3. SQL: `UPDATE auth.users SET raw_app_meta_data = raw_app_meta_data || '{"shmaya_user":"<name>"}' WHERE email = '<email>';`
   4. Run `0031`, then create the Vault secret, set `CONTREAL_CRON_SECRET`, and run `0032`.
-  5. Redeploy `contreal-sync`.
-- **New user:** add the name to `ALLOWED_USERS`, `USER_EMAILS`, `SHMAYA_USERS` (function) and the list in `public.is_staff()`, then create the Auth user with `app_metadata`.
+  5. Run `0033`, deploy `staff-device` (JWT verification on), redeploy `contreal-sync`.
+- **New user:** add the name to `ALLOWED_USERS`, `USER_EMAILS`, `SHMAYA_USERS` (in both functions) and the list in `public.is_staff()`, then create the Auth user with `app_metadata`.
 - **Block a user:** in the dashboard, Authentication → Users → the user → Ban user or Delete user.
 
 ## Routing
@@ -111,6 +114,7 @@ Migrations applied (in order):
 - `db/migrations/0026_contreal_auth.sql` / `0027_contreal_tasks.sql` / `0028_contreal_sync_cron.sql` / `0029_contreal_sync_every_5_min.sql` — Contreal sync (see below).
 - `db/migrations/0030_explicit_api_grants.sql` — explicit Data API grants for all existing tables (GRANT only; a no-op on the live DB, needed only if the schema is recreated).
 - `db/migrations/0031_staff_only_access.sql` / `0032_contreal_cron_secret.sql` — login with password: staff-only RLS, no anon access, cron secret (see "Login and data access").
+- `db/migrations/0033_staff_device_verification.sql` — email code once per device (`staff_sessions`, `staff_device_codes`, `is_staff()` checks the session).
 
 ### New tables need explicit grants
 
