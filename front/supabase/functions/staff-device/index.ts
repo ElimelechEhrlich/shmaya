@@ -5,11 +5,13 @@
 //
 // POST { action } עם Authorization: Bearer <JWT של העובד>:
 //   status            → { ok, trusted }
-//   send              → שולח קוד בן 6 ספרות ל-NOTIFICATION_EMAIL (אותה כתובת של "נוסף לקוח חדש")
+//   send { deviceName? } → שולח קוד בן 6 ספרות ל-NOTIFICATION_EMAIL (אותה כתובת של "נוסף לקוח חדש")
 //   verify { code }   → אם נכון: הסשן נרשם ב-staff_sessions → { ok, trusted: true }
 // ניהול מכשירים (0034) — רק מנהל (MANAGERS) ממכשיר מאומת:
 //   list_devices              → { ok, currentSessionId, devices: [{ sessionId, user, userAgent, ip, verifiedAt, lastActive }] }
 //   revoke_device { sessionId } → מנתק את המכשיר (מוחק את הסשן; כניסה חוזרת דורשת סיסמה + קוד)
+//   rename_device { sessionId, name } → שם חדש למכשיר (0035)
+// verify מקבל גם deviceName — השם שהעובד נתן למכשיר בשלב הקוד.
 //
 // הגבלות: קוד תקף 10 דקות; 5 ניסיונות לקוד; מינימום 60 שניות בין שליחות;
 // עד 5 שליחות לסשן (אחר כך צריך להתחבר מחדש). רק hash של הקוד נשמר.
@@ -72,10 +74,21 @@ function escapeHtml(str: string): string {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/** תיאור קצר של המכשיר מה-User-Agent, כדי שמי שמקבל את המייל יידע מי מבקש. */
+/** שם מכשיר מהדפדפן: טקסט פשוט, עד 60 תווים. */
+function cleanDeviceName(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  // בלי תווי בקרה ובלי < > ; רווחים מצטמצמים לרווח אחד
+  const printable = Array.from(v).filter((ch) => ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) !== 127 && ch !== "<" && ch !== ">").join("");
+  const name = printable.replace(/\s+/g, " ").trim().slice(0, 60);
+  return name || null;
+}
+
+/** ניחוש סוג המכשיר מה-User-Agent. לא אמין (Chrome בטלפון במצב "אתר למחשב" מדווח Linux),
+ *  ולכן השם שהעובד נותן למכשיר קודם לו. */
 function describeDevice(ua: string): string {
   const os = /iPhone/.test(ua) ? "אייפון" : /iPad/.test(ua) ? "אייפד" : /Android/.test(ua) ? "אנדרואיד"
-    : /Windows/.test(ua) ? "מחשב Windows" : /Mac OS X/.test(ua) ? "מחשב Mac" : /Linux/.test(ua) ? "מחשב Linux" : "מכשיר לא מזוהה";
+    : /Windows/.test(ua) ? "מחשב Windows" : /Mac OS X/.test(ua) ? "מחשב Mac"
+    : /Linux/.test(ua) ? "Linux (מחשב, או טלפון במצב \"אתר למחשב\")" : "מכשיר לא מזוהה";
   const browser = /Edg\//.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /Chrome\//.test(ua) ? "Chrome"
     : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "";
   return browser ? `${os}, ${browser}` : os;
@@ -123,14 +136,22 @@ Deno.serve(async (req: Request) => {
     return json({ ok: false, error: "unauthorized" }, 401);
   }
 
-  let body: { action?: string; code?: string; sessionId?: string } = {};
+  let body: { action?: string; code?: string; sessionId?: string; name?: string; deviceName?: string } = {};
   try { body = await req.json(); } catch { /* empty body */ }
 
   const { data: trustedRow } = await db.from("staff_sessions").select("session_id")
     .eq("session_id", sessionId).eq("user_id", user.id).maybeSingle();
 
-  if (body.action === "list_devices" || body.action === "revoke_device") {
+  if (body.action === "list_devices" || body.action === "revoke_device" || body.action === "rename_device") {
     if (!trustedRow || !MANAGERS.includes(name)) return json({ ok: false, error: "forbidden" }, 403);
+    if (body.action === "rename_device") {
+      const target = String(body.sessionId ?? "");
+      if (!/^[0-9a-f-]{36}$/i.test(target)) return json({ ok: false, error: "bad_request" }, 400);
+      const { data: renamed, error: rnErr } = await db.from("staff_sessions")
+        .update({ device_name: cleanDeviceName(body.name) }).eq("session_id", target).select("session_id");
+      if (rnErr) { console.error("staff-device: rename", rnErr); return json({ ok: false, error: "server" }, 500); }
+      return json({ ok: true, renamed: (renamed ?? []).length > 0 });
+    }
     if (body.action === "revoke_device") {
       const target = String(body.sessionId ?? "");
       if (!/^[0-9a-f-]{36}$/i.test(target)) return json({ ok: false, error: "bad_request" }, 400);
@@ -146,7 +167,7 @@ Deno.serve(async (req: Request) => {
       ok: true,
       currentSessionId: sessionId,
       devices: (rows ?? []).map((r: Record<string, unknown>) => ({
-        sessionId: r.session_id, user: r.shmaya_user, userAgent: r.user_agent ?? "", ip: r.ip ?? null,
+        sessionId: r.session_id, user: r.shmaya_user, deviceName: r.device_name ?? null, userAgent: r.user_agent ?? "", ip: r.ip ?? null,
         device: describeDevice(String(r.user_agent ?? "")), verifiedAt: r.verified_at, lastActive: r.last_active,
       })),
     });
@@ -180,7 +201,9 @@ Deno.serve(async (req: Request) => {
         console.error("staff-device: upsert", upErr);
         return json({ ok: false, error: "server" }, 500);
       }
-      const sent = await sendEmail(name, code, describeDevice(req.headers.get("user-agent") ?? ""));
+      // ניחוש מהדפדפן (בודק גם מסך מגע) עדיף על ה-User-Agent לבדו
+      const device = cleanDeviceName(body.deviceName) ?? describeDevice(req.headers.get("user-agent") ?? "");
+      const sent = await sendEmail(name, code, device);
       return sent ? json({ ok: true, sent: true }) : json({ ok: false, error: "email_failed" }, 502);
     }
 
@@ -205,6 +228,7 @@ Deno.serve(async (req: Request) => {
         user_id: user.id,
         shmaya_user: name,
         user_agent: (req.headers.get("user-agent") ?? "").slice(0, 300),
+        device_name: cleanDeviceName(body.deviceName),
       });
       if (insErr) {
         console.error("staff-device: trust", insErr);
