@@ -1,4 +1,4 @@
-// Supabase Edge Function: notify-new-customer
+// Supabase Edge Function: notify-new-customer (פרוס בשם smart-endpoint — אליו פונה הטריגר על customers)
 //
 // מטרה: כשנוסף לקוח חדש לטבלת customers, שולח מייל התראה למזכיר/ה
 // עם שם הלקוח וקישור ישיר לכרטיס הלקוח במערכת.
@@ -8,6 +8,8 @@
 // דורש 3 secrets מוגדרים ב-Supabase (Project Settings → Edge Functions → Secrets):
 //   RESEND_API_KEY     - המפתח מ-resend.com
 //   NOTIFICATION_EMAIL  - הכתובת שאליה יישלחו ההתראות (כרגע placeholder, יש לעדכן)
+//   EMAIL_FROM          - (רשות) כתובת השולח, למשל "שמעיה <noreply@shmayas.com>" — דומיין מאומת ב-Resend.
+//                         בלי זה: onboarding@resend.dev, שמותר לשלוח ממנו רק לבעל חשבון Resend.
 //   SITE_URL            - כתובת הבסיס של האפליקציה, למשל https://shmaya.vercel.app
 //                         (בלי / בסוף)
 //
@@ -72,7 +74,7 @@ Deno.serve(async (req: Request) => {
                                                                                                                                                                                                                                         "Content-Type": "application/json",
                                                                                                                                                                                                                                               },
                                                                                                                                                                                                                                                     body: JSON.stringify({
-                                                                                                                                                                                                                                                            from: "שמעיה - מערכת ניהול משימות <onboarding@resend.dev>",
+                                                                                                                                                                                                                                                            from: Deno.env.get("EMAIL_FROM") || "שמעיה - מערכת ניהול משימות <onboarding@resend.dev>",
                                                                                                                                                                                                                                                                     to: notificationEmail.split(",").map((e) => e.trim()),
                                                                                                                                                                                                                                                                             subject: `נוסף לקוח חדש: ${customerName}`,
                                                                                                                                                                                                                                                                                     html: emailHtml,

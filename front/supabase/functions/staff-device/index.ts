@@ -16,7 +16,7 @@
 // הגבלות: קוד תקף 10 דקות; 5 ניסיונות לקוד; מינימום 60 שניות בין שליחות;
 // עד 5 שליחות לסשן (אחר כך צריך להתחבר מחדש). רק hash של הקוד נשמר.
 //
-// Secrets: RESEND_API_KEY, NOTIFICATION_EMAIL (+ SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY האוטומטיים).
+// Secrets: RESEND_API_KEY, NOTIFICATION_EMAIL, EMAIL_FROM (רשות, כמו ב-notify-new-customer) (+ SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY האוטומטיים).
 // פריסה עם אימות JWT רגיל (verify_jwt: true).
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -112,7 +112,7 @@ async function sendEmail(user: string, code: string, device: string): Promise<bo
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      from: "שמעיה - מערכת ניהול משימות <onboarding@resend.dev>",
+      from: Deno.env.get("EMAIL_FROM") || "שמעיה - מערכת ניהול משימות <onboarding@resend.dev>",
       to: to.split(",").map((e) => e.trim()),
       subject: `קוד כניסה לשמעיה — ${user}`,
       html,
