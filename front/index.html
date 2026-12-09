@@ -5,6 +5,13 @@
     <link rel="icon" type="image/svg+xml" href="/shmayaIcon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
+    <script>
+      // הכתובת הישנה → shmayas.com. הכניסה נשמרת בדפדפן לפי כתובת, ולכן מי שנכנס ב-shmayas.com
+      // היה מתבקש להתחבר שוב (עם קוד) כשפתח את shmaya.vercel.app. מעבירים לפני שהאתר נטען.
+      if (location.hostname === 'shmaya.vercel.app') {
+        location.replace('https://shmayas.com' + location.pathname + location.search + location.hash);
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
